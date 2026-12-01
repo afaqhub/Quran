@@ -3612,14 +3612,31 @@ function addPanel(){
   h+='<div class="stepper" style="margin-top:8px"><button onclick="AD=null;showAdmin()">تراجع</button><button style="background:var(--green);color:#fff;border-color:var(--green);font-weight:700"'+(fresh.length?'':' disabled')+' onclick="adSave()">إضافة '+fresh.length+(fresh.length===1?' يوم':' أيام')+'</button></div></div>';
   return h;
 }
+/* معايرة فرق التاريخ: قد يكتب الخادم التاريخ بفارق يوم بسبب اختلاف المنطقة الزمنية بين السكربت والجدول؛ تُكتشف وتُصحَّح هنا دون تعديل السكربت */
+function dOff(){ try{ return parseInt(localStorage.getItem('wa_doff')||'0',10)||0; }catch(e){ return 0; } }
+function dOffSet(v){ try{ localStorage.setItem('wa_doff',String(v)); }catch(e){} }
+function shIso(i,k){ var d=pd(i); d.setDate(d.getDate()+k); return iso(d); }
+function dayDiff(a,b){ return Math.round((pd(a)-pd(b))/86400000); }
 function adSave(){
   var have=adHave(A.days), items=adDates().filter(function(d){ return !have[iso(d)]; }).map(dItem); if(!items.length) return;
-  call('waAdminAddDays',[A.pw, A.days.src, items],function(r){
+  var maxN=Math.max.apply(null,A.days.days.map(function(x){ return x.n; }).concat([0])), K=dOff();
+  var sent=items.map(function(i){ return {date:shIso(i.date,K),hijri:i.hijri,wd:i.wd}; });
+  call('waAdminAddDays',[A.pw, A.days.src, sent],function(r){
     A.days=r; AD=null;
-    var got={}; r.days.filter(function(x){ return x.date && !x.removed; }).forEach(function(x){ got[x.date]=1; });
-    var miss=items.filter(function(i){ return !got[i.date]; });
-    if(miss.length){ alert('تنبيه: أُضيفت الأيام لكن لم تظهر تواريخها في قائمة الأيام ('+miss.map(function(i){ return i.date; }).join('، ')+').\nلا تكرر الإضافة، وأرسل لي لقطة لهذه الشاشة.'); }
-    else toast('أُضيف '+items.length+(items.length===1?' يوم':' أيام')+(r.skipped?' (تجاهل '+r.skipped+' مكرر)':''),'ok');
+    var nw=r.days.filter(function(x){ return x.n>maxN && !x.removed; }).sort(function(x,y){ return x.n-y.n; }), want=items.map(function(i){ return i.date; }).sort();
+    var gd=nw.map(function(x){ return x.date; });
+    if(nw.length===want.length && gd.every(Boolean)){
+      var e=dayDiff(gd.slice().sort()[0],want[0]), same=gd.slice().sort().every(function(g,i){ return dayDiff(g,want[i])===e; });
+      if(e===0){ toast('أُضيف '+items.length+(items.length===1?' يوم':' أيام'),'ok'); showAdmin(); return; }
+      if(same && Math.abs(e)<=1){
+        var nk=K-e, src=r.src||A.days.src, fix=nw.map(function(x,i){ var o=dItem(pd(want[i])); o.date=shIso(want[i],nk); o.n=x.n; o.keepStatus=true; return o; });
+        call('waAdminSetDates',[A.pw, src, fix],function(r2){ A.days=r2; dOffSet(nk);
+          var ok=nw.every(function(x,i){ var y=r2.days.filter(function(z){ return z.n===x.n; })[0]; return y && y.date===want[i]; });
+          toast(ok?'أُضيف '+items.length+(items.length===1?' يوم':' أيام')+' (صُحّح فرق التاريخ تلقائيًا)':'أُضيفت الأيام لكن بتاريخ غير مطابق — عدّل التاريخ يدويًا',ok?'ok':'err'); showAdmin(); });
+        return;
+      }
+    }
+    alert('تنبيه: أُضيفت الأيام لكن تواريخها لا تطابق المطلوب ('+want.join('، ')+').\nلا تكرر الإضافة؛ استعمل «تعديل التاريخ» في اليوم الجديد.');
     showAdmin(); });
 }
 /* الأيام المكررة (نفس التاريخ): يُبقى الذي فيه تسجيل، وإلا الأصغر رقمًا، ويُحذف الباقي إن كان فارغًا */
@@ -3639,8 +3656,15 @@ function dupClean(){
 }
 function saveDayDate(){
   if(!ED.date){ toast('اختر التاريخ','err'); return; }
-  var it=dItem(pd(ED.date)); it.n=ED.n; it.keepStatus=true;
-  call('waAdminSetDates',[A.pw, A.days.src, [it]],function(r){ A.days=r; ED=null; toast('تم حفظ التاريخ','ok'); showAdmin(); });
+  var want=ED.date, n=ED.n, K=dOff(), it=dItem(pd(want)); it.date=shIso(want,K); it.n=n; it.keepStatus=true;
+  function got(r){ var y=r.days.filter(function(z){ return z.n===n; })[0]; return y&&y.date; }
+  call('waAdminSetDates',[A.pw, A.days.src, [it]],function(r){
+    var g=got(r), e=g?dayDiff(g,want):0;
+    if(g && e!==0 && Math.abs(e)<=1){
+      var nk=K-e, it2=dItem(pd(want)); it2.date=shIso(want,nk); it2.n=n; it2.keepStatus=true;
+      call('waAdminSetDates',[A.pw, A.days.src, [it2]],function(r2){ A.days=r2; ED=null; if(got(r2)===want){ dOffSet(nk); toast('تم حفظ التاريخ (صُحّح فرق يوم تلقائيًا)','ok'); } else toast('تعذّر ضبط التاريخ بدقة','err'); showAdmin(); });
+      return; }
+    A.days=r; ED=null; toast('تم حفظ التاريخ','ok'); showAdmin(); });
 }
 function doRemoveDay(){
   var n=RM.n, rs=(RM.reason||'').trim();
