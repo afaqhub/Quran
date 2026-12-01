@@ -4652,8 +4652,27 @@ function useTarget(){
   showForm(true);
 }
 /* ══ التمام اليومي ══ */
-var TM={ d:null, f:'all', byH:true };
-function openTamam(date){ call('waDailyAttendance',[date||null],function(r){ TM.d=r; showTamam(); }); }
+var TM={ d:null, f:'all', byH:true, strict:(function(){ try{ return localStorage.getItem('wa_tmstrict')==='1'; }catch(e){ return false; } })() };
+/* خيار اختياري: من لم يُسمّع في اليوم يُعدّ غائبًا في التمام (لا يُكتب شيء في الجدول، عرض وحساب فقط) */
+function tmApply(){
+  var has=false, no=false;
+  TM.d.halaqat.forEach(function(h){ h.students.forEach(function(s){ if(s.st0===undefined) s.st0=s.st; if(s.rec===undefined) no=true; has=true;
+    s.st = (TM.strict && s.rec!==undefined) ? (s.rec?'p':'a') : s.st0; }); });
+  TM.noRec = TM.strict && no;
+}
+/* بلا حاجة لتحديث السكربت: التسميع يُستخلص من سجلات التقارير (waReports) ويُطابَق بالتاريخ والرقم العسكري */
+function tmFillRec(cb){
+  var need=false; TM.d.halaqat.forEach(function(h){ h.students.forEach(function(s){ if(s.rec===undefined||s.recSrc==='r') need=true; }); });
+  if(!need){ cb(); return; }
+  call('waReports',[sess('wa_rpw')||sess('wa_pw')||''],function(r){
+    var m={}; r.records.forEach(function(x){ if(x.ab) return; var has=(x.g!==null&&x.g!==undefined&&x.g!=='')||!!x.hf||!!x.rf; if(has) m[x.date+'|'+(x.mil||x.name)]=1; });
+    TM.d.halaqat.forEach(function(h){ h.students.forEach(function(s){ if(s.rec===undefined||s.recSrc==='r'){ s.rec=m[TM.d.date+'|'+(s.mil||s.name)]?1:0; s.recSrc='r'; } }); });
+    cb(); },
+    function(msg){ TM.strict=false; TM.err=msg||'تعذّر جلب السجلات'; tmApply(); showTamam(); });
+}
+function tmStrict(){ TM.strict=!TM.strict; TM.err=''; try{ localStorage.setItem('wa_tmstrict',TM.strict?'1':'0'); }catch(e){}
+  if(!TM.strict){ tmApply(); showTamam(); return; } tmFillRec(function(){ tmApply(); showTamam(); }); }
+function openTamam(date){ call('waDailyAttendance',[date||null],function(r){ TM.d=r; TM.err=''; if(TM.strict) tmFillRec(function(){ tmApply(); showTamam(); }); else{ tmApply(); showTamam(); } }); }
 function tmDate(){
   var d=pd(TM.d.date), hj=''; TM.d.dates.forEach(function(x){ if(x.date===TM.d.date) hj=x.hijri; });
   var wd=''; try{ wd=new Intl.DateTimeFormat('ar-SA',{weekday:'long'}).format(d); }catch(e){}
@@ -4699,7 +4718,10 @@ function showTamam(){ navSet('tam');
   var pend=TM.d.halaqat.filter(function(x){ return x.students.some(function(s){ return s.st==='u'; }); });
   if(pend.length) h+='<div class="note warn">لم يكتمل التحضير في: '+pend.map(function(x){ return 'حلقة '+esc(x.h)+' ('+x.students.filter(function(s){ return s.st==='u'; }).length+')'; }).join('، ')+'</div>';
   h+='<div class="chips">'+[['all','الكل'],['p','الحاضرون'],['a','الغائبون']].map(function(o){ return '<button class="chip'+(TM.f===o[0]?' on':'')+'" onclick="TM.f=\''+o[0]+'\';showTamam()">'+o[1]+'</button>'; }).join('')
-    +'<button class="chip'+(TM.byH?' on':'')+'" onclick="TM.byH=!TM.byH;showTamam()">مقسّم حسب الحلقة</button></div>';
+    +'<button class="chip'+(TM.byH?' on':'')+'" onclick="TM.byH=!TM.byH;showTamam()">مقسّم حسب الحلقة</button>'
+    +'<button class="chip'+(TM.strict?' on':'')+'" onclick="tmStrict()">من لم يُسمّع = غائب</button></div>'
+    +(TM.err?'<div class="note warn">تعذّر تطبيق الخيار: '+esc(TM.err)+'</div>':'')
+    +(TM.strict?(TM.noRec?'<div class="note warn">تعذّر تطبيق الخيار.</div>':'<div class="note info">الخيار مفعّل: يُحسب حاضرًا من سُجّل له تسميع (حفظ أو مراجعة أو درجة) فقط، وغائبًا من سواه ولو حُضِّر. لا يُكتب شيء في الجدول.'+(TM.d.date===TM.d.today?' والحصة قد لا تنتهي بعد، فمن لم يُسمّع حتى الآن يظهر غائبًا مؤقتًا.':'')+'</div>'):'');
   h+='<textarea id="tmtext" readonly>'+esc(tmText())+'</textarea>'
     +'<div class="tbtns"><button class="main" onclick="tmCopy()">📋 نسخ النص</button><button class="wa" onclick="tmWhats()">إرسال واتساب</button>'
     +'<button onclick="tmPDF()">📄 PDF</button><button onclick="openTamam(TM.d.date)">↻ تحديث</button></div>';
